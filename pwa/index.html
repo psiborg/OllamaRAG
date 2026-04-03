@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0f0f13">
+<title>Ollama RAG</title>
+<link rel="manifest" href="/pwa/manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/pwa/app.css">
+</head>
+<body>
+<div id="progress"></div>
+<div id="toast"></div>
+
+<!-- ── About dialog ──────────────────────────────────────────────────────── -->
+<div id="about-overlay" class="overlay hidden">
+  <div class="dialog">
+    <button class="dialog-close" id="about-close" aria-label="Close">&#x2715;</button>
+    <div class="dialog-logo">Ollama <span>RAG</span></div>
+    <p class="dialog-tagline">A fully local document intelligence system</p>
+    <div class="dialog-divider"></div>
+    <div class="dialog-section">
+      <h3>Pipeline</h3>
+      <ol class="pipeline-list">
+        <li><strong>Vector search</strong> &mdash; dense cosine similarity via ChromaDB &amp; nomic-embed-text</li>
+        <li><strong>BM25 search</strong> &mdash; sparse keyword matching via rank-bm25</li>
+        <li><strong>RRF fusion</strong> &mdash; Reciprocal Rank Fusion merges both ranked lists</li>
+        <li><strong>Reranking</strong> &mdash; cross-encoder (ms-marco-MiniLM) re-scores candidates</li>
+        <li><strong>Generation</strong> &mdash; answer streamed from your local Ollama model</li>
+      </ol>
+    </div>
+    <div class="dialog-section">
+      <h3>Stack</h3>
+      <div class="stack-grid">
+        <div class="stack-item"><span class="stack-label">LLM</span><span class="stack-val">Ollama</span></div>
+        <div class="stack-item"><span class="stack-label">Embeddings</span><span class="stack-val">nomic-embed-text</span></div>
+        <div class="stack-item"><span class="stack-label">Vector DB</span><span class="stack-val">ChromaDB</span></div>
+        <div class="stack-item"><span class="stack-label">PDF parsing</span><span class="stack-val">PyMuPDF</span></div>
+        <div class="stack-item"><span class="stack-label">Backend</span><span class="stack-val">FastAPI</span></div>
+        <div class="stack-item"><span class="stack-label">Frontend</span><span class="stack-val">Vanilla PWA</span></div>
+      </div>
+    </div>
+    <div class="dialog-footer">No cloud. No API keys. Everything runs on your machine.</div>
+  </div>
+</div>
+
+<!-- ── Menu dropdown ─────────────────────────────────────────────────────── -->
+<div id="menu-dropdown" class="menu-dropdown hidden">
+  <button class="menu-item" id="menu-theme">&#9790; Light mode</button>
+  <button class="menu-item menu-item-danger" id="menu-clear-chat">Clear chat</button>
+  <div class="menu-separator"></div>
+  <button class="menu-item" id="menu-about">About</button>
+</div>
+
+<div id="app">
+
+  <!-- Header -->
+  <header>
+    <div class="logo">Ollama <span>RAG</span></div>
+    <div class="header-sep"></div>
+    <div class="header-status" id="header-status">connecting&#8230;</div>
+    <div class="header-right">
+      <div class="topk-wrap">
+        <label for="topk">top-k</label>
+        <input type="range" class="topk" id="topk" min="1" max="10" value="5">
+        <span class="topk-val" id="topk-val">5</span>
+      </div>
+      <div class="header-sep"></div>
+      <select class="model-select" id="model-select">
+        <option>loading&#8230;</option>
+      </select>
+      <button class="btn btn-icon" id="menu-btn" aria-label="Menu" title="Menu">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="5"  r="1.5"/>
+          <circle cx="12" cy="12" r="1.5"/>
+          <circle cx="12" cy="19" r="1.5"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Left sidebar -->
+  <aside id="sidebar">
+    <div class="sidebar-section">
+      <div class="section-title">Upload PDFs</div>
+      <div class="drop-zone" id="drop-zone">
+        <input type="file" id="file-input" accept=".pdf" multiple>
+        <div class="drop-icon">&#x2B06;</div>
+        <div class="drop-label">Drop PDFs here<br>or click to browse</div>
+        <div class="drop-sub">Multiple files supported</div>
+      </div>
+      <div class="staged-list" id="staged-list"></div>
+      <button class="btn btn-primary" id="ingest-btn" disabled>Ingest files</button>
+      <div class="upload-status" id="upload-status"></div>
+    </div>
+    <div class="sidebar-section">
+      <div class="section-title">Knowledge base</div>
+    </div>
+    <div id="doc-list">
+      <div class="doc-empty" id="doc-empty">No documents ingested yet</div>
+    </div>
+    <div class="sidebar-footer">
+      <span class="db-stats" id="db-stats">0 chunks</span>
+      <button class="btn btn-ghost danger" id="clear-db-btn">&#x2715; Clear DB</button>
+    </div>
+  </aside>
+
+  <!-- Chat area -->
+  <main id="chat-area">
+    <div id="messages">
+      <div class="empty-state" id="empty-state">
+        <div class="empty-icon">&#9678;</div>
+        <div class="empty-title">Ask anything about your documents</div>
+        <div class="empty-sub">Upload PDFs on the left, then ask questions in natural language. Sources will appear on the right.</div>
+      </div>
+    </div>
+    <div id="input-bar">
+      <div class="input-wrap">
+        <textarea id="msg-input" placeholder="Ask a question about your documents&#8230;" rows="1"></textarea>
+        <button id="send-btn" disabled title="Send (Enter)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+        </button>
+      </div>
+      <div class="input-hint">Enter to send &nbsp;&middot;&nbsp; Shift+Enter for new line</div>
+    </div>
+  </main>
+
+  <!-- Sources panel -->
+  <aside id="sources-panel">
+    <div class="sources-header">
+      <span class="sources-title">Retrieved Sources</span>
+      <span class="sources-count" id="sources-count">&#8212;</span>
+    </div>
+    <div id="sources-list">
+      <div class="sources-empty">
+        <div>&#9672;</div>
+        <div>Sources retrieved for each query will appear here</div>
+      </div>
+    </div>
+  </aside>
+
+</div>
+
+<script src="/pwa/app.js"></script>
+</body>
+</html>

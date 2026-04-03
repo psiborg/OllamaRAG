@@ -1,0 +1,6 @@
+.rag_db/
+__pycache__/
+docs/
+temp/
+uploaded_pdfs/
+*.7z
